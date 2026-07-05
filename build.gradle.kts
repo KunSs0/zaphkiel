@@ -21,7 +21,7 @@ subprojects {
             install(Database, Kether, DatabasePlayer, Jexl)
             install(CommandHelper)
         }
-        version { taboolib = "6.3.0-0e96352" }
+        version { taboolib = "6.3.0-9ccc4c3" }
     }
 
     // 全局仓库
