@@ -10,4 +10,8 @@ dependencies {
     compileOnly("public:HeadDatabase:1.3.0")
     compileOnly("public:Tiphareth:1.0.0")
     compileOnly("ink.ptms:um:1.1.5")
+    testImplementation(project(":project:common"))
+    testImplementation(kotlin("test-junit"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("ink.ptms.core:v11802:11802-minimize:universal")
 }

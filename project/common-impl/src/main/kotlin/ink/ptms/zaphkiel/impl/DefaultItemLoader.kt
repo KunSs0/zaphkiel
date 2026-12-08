@@ -1,10 +1,13 @@
 package ink.ptms.zaphkiel.impl
 
+import ink.ptms.zaphkiel.Zaphkiel
 import ink.ptms.zaphkiel.api.*
 import ink.ptms.zaphkiel.api.event.PluginReloadEvent
 import ink.ptms.zaphkiel.impl.item.DefaultDisplay
 import ink.ptms.zaphkiel.impl.item.DefaultGroup
 import ink.ptms.zaphkiel.impl.item.DefaultItem
+import ink.ptms.zaphkiel.impl.item.ItemClusterResolver
+import ink.ptms.zaphkiel.impl.item.RawItemClusterDefinition
 import ink.ptms.zaphkiel.item.meta.Meta
 import taboolib.common.platform.function.getDataFolder
 import taboolib.common.platform.function.info
@@ -26,6 +29,7 @@ class DefaultItemLoader : ItemLoader {
 
     val folderItem = File(getDataFolder(), "item")
     val folderDisplay = File(getDataFolder(), "display")
+    val folderCluster = File(getDataFolder(), "cluster")
 
     val itemManager: DefaultItemManager
         get() = DefaultZapAPI.instance.defaultItemManager
@@ -49,9 +53,69 @@ class DefaultItemLoader : ItemLoader {
         loadModelFromFile(folderItem).forEach { itemManager.registerModel(it) }
         // 加载物品
         folderItem.listFiles()?.forEach { loadItemFromFile(it).forEach { itemManager.registerItem(it) } }
+        // 加载业务物品簇
+        reloadCluster()
         // 提示
-        info("Loaded ${itemManager.registeredItem.size} items (${itemManager.registeredModel.size} models)")
+        info("Loaded ${itemManager.registeredItem.size} items (${itemManager.registeredModel.size} models, ${itemManager.registeredCluster.size} clusters)")
         PluginReloadEvent.Item().call()
+    }
+
+    /**
+     * 重新加载并严格校验 cluster 目录下的全部业务物品簇定义。
+     */
+    fun reloadCluster() {
+        itemManager.clearCluster()
+        if (!folderCluster.exists()) {
+            return
+        }
+        val definitions = LinkedHashMap<String, RawItemClusterDefinition>()
+        collectClusterDefinitions(folderCluster, definitions)
+        val clusters = ItemClusterResolver.resolveAll(
+            definitions = definitions,
+            knownItemIds = itemManager.registeredItem.keys,
+            itemLookup = { itemId -> itemManager.getItem(itemId) },
+            itemIdReader = { itemStack -> Zaphkiel.api().getItemHandler().getItemId(itemStack) }
+        )
+        for (cluster in clusters) {
+            itemManager.registerCluster(cluster)
+        }
+    }
+
+    /**
+     * 递归读取目录及子目录下全部 yml 文件中的原始物品簇定义。
+     *
+     * @param file 当前目录或配置文件。
+     * @param definitions 收集目标映射，检测到重复簇 ID 时立即抛出异常。
+     */
+    private fun collectClusterDefinitions(file: File, definitions: MutableMap<String, RawItemClusterDefinition>) {
+        if (file.isDirectory) {
+            val children = file.listFiles()
+            if (children == null) {
+                return
+            }
+            children.sortBy { child -> child.name }
+            for (child in children) {
+                collectClusterDefinitions(child, definitions)
+            }
+            return
+        }
+        if (file.extension != "yml") {
+            return
+        }
+        val conf = Configuration.loadFromFile(file)
+        for (clusterId in conf.getKeys(false)) {
+            if (definitions.containsKey(clusterId)) {
+                throw IllegalStateException("Duplicate item cluster id '$clusterId' in file '${file.path}'.")
+            }
+            val section = conf.getConfigurationSection(clusterId)
+            if (section == null) {
+                throw IllegalStateException("Item cluster '$clusterId' in file '${file.path}' must be a section.")
+            }
+            val displayName = section.getString("display-name") ?: ""
+            val items = section.getStringList("items")
+            val childClusters = section.getStringList("clusters")
+            definitions[clusterId] = RawItemClusterDefinition(clusterId, displayName, items, childClusters)
+        }
     }
 
     fun reloadDisplay() {
