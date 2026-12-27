@@ -20,6 +20,7 @@ import taboolib.common.platform.event.SubscribeEvent
 import taboolib.platform.util.attacker
 import taboolib.platform.util.isAir
 import taboolib.platform.util.isNotAir
+import java.util.concurrent.CompletableFuture
 
 /**
  * @author sky
@@ -92,24 +93,57 @@ internal object ItemListener {
      * 当玩家消耗物品时
      * 触发事件及脚本
      */
-    @SubscribeEvent(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    @SubscribeEvent(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onConsume(e: PlayerItemConsumeEvent) {
         val itemStack = e.item
         if (itemStack.isAir()) {
             return
         }
         val itemStream = itemStack.toItemStream()
-        if (itemStream.isExtension()) {
-            // 触发事件
-            ItemEvent.Consume(itemStream, e).also { it.call() }
-            // 执行脚本
-            itemStream.getZaphkielItem().invokeScript(listOf("on_consume", "onConsume"), e, itemStream)
-            // 更新物品
-            if (e.item == e.player.inventory.itemInMainHand) {
-                e.player.inventory.setItemInMainHand(itemStack)
-            } else {
-                e.player.inventory.setItemInOffHand(itemStack)
-            }
+        if (!itemStream.isExtension()) {
+            return
+        }
+        dispatchConsume(
+            isCancelled = {
+                e.isCancelled
+            },
+            fireConsumeEvent = {
+                ItemEvent.Consume(itemStream, e).call()
+            },
+            invokeConsumeScript = {
+                itemStream.getZaphkielItem().invokeScript(listOf("on_consume", "onConsume"), e, itemStream)
+            },
+            applyResult = { result ->
+                e.setItem(result.itemStack)
+            },
+        )
+    }
+
+    /**
+     * 派发消耗事件与 `on_consume` 脚本。
+     *
+     * 严禁在此处直接调用 `player.inventory.setItemInMainHand/OffHand` 覆写手持槽位，
+     * 否则会切断 Paper `LivingEntity#completeUsingItem` 对 `this.useItem` 的对象引用一致性，
+     * 导致无 `USE_REMAINDER` 的食物不扣减、堆叠炖汤/药水无限刷容器。
+     * 仅在脚本显式重建了物品且事件未被取消时，通过 `event.setItem(...)` 交由 Paper 统一完成扣减与写回。
+     */
+    internal fun <T> dispatchConsume(
+        isCancelled: () -> Boolean,
+        fireConsumeEvent: () -> Unit,
+        invokeConsumeScript: () -> CompletableFuture<T?>?,
+        applyResult: (T) -> Unit,
+    ) {
+        fireConsumeEvent()
+        if (isCancelled()) {
+            return
+        }
+        val future = invokeConsumeScript()
+        if (future == null || !future.isDone || future.isCompletedExceptionally) {
+            return
+        }
+        val result = future.getNow(null)
+        if (result != null && !isCancelled()) {
+            applyResult(result)
         }
     }
 
